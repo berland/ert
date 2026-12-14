@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from queue import SimpleQueue
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -21,7 +21,7 @@ from ert.ensemble_evaluator import EndEvent, EvaluatorServerConfig
 from ert.plugins import ErtPluginManager, ErtRuntimePlugins, plugin
 from ert.run_models import SingleTestRun
 from ert.run_models.event import RunModelStatusEvent
-from ert.run_models.run_model import ErtRunError, RunModel
+from ert.run_models.run_model import ErtRunError, RunModel, RunpathDeletionCancelled
 from ert.server.endpoints import ert_runner
 from ert.server.endpoints.experiment_runs import (
     ExperimentRunnerState,
@@ -645,7 +645,7 @@ def test_that_inspection_and_runpath_requests_reuse_the_registered_model(
     runpath.mkdir()
     model = Mock(spec=RunModel)
     model.check_if_runpath_exists.side_effect = runpath.exists
-    model.rm_runpath.side_effect = lambda: shutil.rmtree(runpath)
+    model.rm_runpath.side_effect = lambda cancel_event: shutil.rmtree(runpath)
     model._storage = Mock()
     model.get_number_of_existing_runpaths.return_value = 1
     model.get_number_of_active_realizations.return_value = 2
@@ -681,7 +681,7 @@ def test_that_inspection_and_runpath_requests_reuse_the_registered_model(
     assert not runpath.exists()
     response = runner_client.post("/experiment_runs/runpath", params=payload)
     assert response.status_code == 404
-    model.rm_runpath.assert_called_once_with()
+    model.rm_runpath.assert_called_once_with(cancel_event=ANY)
     model._storage.close.assert_not_called()
     create_model.assert_not_called()
 
@@ -735,6 +735,26 @@ def test_that_runpath_deletion_responds_forbidden_with_the_permission_error_text
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Operation not permitted"}
+
+
+def test_that_cancelled_runpath_deletion_responds_service_unavailable(
+    monkeypatch: pytest.MonkeyPatch, runner_client: TestClient, caplog
+):
+    model = Mock(spec=RunModel)
+    model.rm_runpath.side_effect = RunpathDeletionCancelled
+    config_id = str(uuid4())
+    state = ert_runner.ErtExperimentRunnerState(
+        run_model=model, status_queue=SimpleQueue()
+    )
+    monkeypatch.setitem(_experiments, config_id, state)
+
+    response = runner_client.delete(
+        "/experiment_runs/runpath", params={"config_id": config_id}
+    )
+
+    assert response.status_code == 503
+    assert "cancelled" in caplog.text
+    assert state.runpath_lock.acquire(blocking=False)
 
 
 @pytest.mark.parametrize(
@@ -836,7 +856,7 @@ def test_that_start_discard_and_delete_are_rejected_while_runpath_deletion_runs(
     monkeypatch.setattr(ert_runner, "run_ert", run_ert)
     params = {"config_id": "registered-config"}
     concurrent_responses = []
-    model.rm_runpath.side_effect = lambda: concurrent_responses.append(
+    model.rm_runpath.side_effect = lambda cancel_event: concurrent_responses.append(
         runner_client.request(method, f"/experiment_runs/{endpoint}", params=params)
     )
 

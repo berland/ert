@@ -28,7 +28,7 @@ from ert.ensemble_evaluator import EndEvent, EvaluatorServerConfig
 from ert.namespace import Namespace
 from ert.run_models import StatusEvents
 from ert.run_models.model_factory import create_model
-from ert.run_models.run_model import ErtRunError, RunModel
+from ert.run_models.run_model import ErtRunError, RunModel, RunpathDeletionCancelled
 from ert.server.common import ErtRunnerEndpoints
 from ert.server.status_event_forwarder import (
     StatusEventNotifier,
@@ -285,9 +285,24 @@ async def check_runpath_exists(
     f"/{ErtRunnerEndpoints.RUNPATH}",
     dependencies=[*authenticated],
 )
-def delete_runpath(
+async def delete_runpath(
     config: Annotated[ErtExperimentRunnerState, Depends(_get_ert_experiment)],
 ) -> Response:
+    cancel_event = threading.Event()
+    try:
+        await asyncio.to_thread(_delete_runpath, config, cancel_event)
+    except (asyncio.CancelledError, RunpathDeletionCancelled):
+        cancel_event.set()
+        logging.getLogger(__name__).warning(
+            "Runpath deletion was cancelled before it had finished"
+        )
+        return Response("Runpath deletion cancelled", status_code=503)
+    return Response("All runpath deleted", status_code=200)
+
+
+def _delete_runpath(
+    config: ErtExperimentRunnerState, cancel_event: threading.Event
+) -> None:
     with _exclusive_runpath_access(config):
         if config.start_time_unix is not None:
             raise HTTPException(
@@ -295,14 +310,15 @@ def delete_runpath(
                 detail="Cannot delete runpath while experiment is running",
             )
         try:
-            config.run_model.rm_runpath()
+            config.run_model.rm_runpath(cancel_event=cancel_event)
+        except RunpathDeletionCancelled:
+            raise
         except PermissionError as e:
             logging.getLogger(__name__).exception(str(e))
             raise HTTPException(status_code=403, detail=str(e)) from e
         except Exception as e:
             logging.getLogger(__name__).exception(str(e))
             raise HTTPException(status_code=500) from e
-    return Response("All runpath deleted", status_code=200)
 
 
 @router.post(f"/{ErtRunnerEndpoints.RUNMODEL}", dependencies=[*authenticated])

@@ -4,6 +4,7 @@ import logging
 import math
 import shutil
 import stat
+import threading
 import uuid
 import warnings
 from pathlib import Path
@@ -52,6 +53,7 @@ from ert.run_models import create_model
 from ert.run_models.event import WorkflowEvent
 from ert.run_models.run_model import (
     RunModel,
+    RunpathDeletionCancelled,
     UserCancelled,
     delete_runpath,
 )
@@ -298,6 +300,23 @@ def test_delete_runpath(runpath_format, active_realizations, use_tmpdir):
     assert all(path.parent.exists() for path in expected_removed)
     assert all(path.exists() for path in expected_remaining)
     assert share_path.exists()
+
+
+def test_that_rm_runpath_with_set_cancel_event_keeps_runpaths_and_raises(use_tmpdir):
+    runpath = Path("simulations/realization-0/iter-0")
+    runpath.mkdir(parents=True)
+    brm = create_run_model(
+        runpath_config=ModelConfig(runpath_format_string=str(runpath)),
+        substitutions={"<ITER>": "0", "<ERTCASE>": "Case_Name"},
+        active_realizations=[True],
+    )
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    with pytest.raises(RunpathDeletionCancelled):
+        brm.rm_runpath(cancel_event=cancel_event)
+
+    assert runpath.exists()
 
 
 def test_num_cpu_is_propagated_from_config_to_ensemble(run_args, use_tmpdir):

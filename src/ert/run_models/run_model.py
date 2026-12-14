@@ -123,6 +123,10 @@ class TooFewRealizationsSucceeded(ErtRunError):
         super().__init__(self.message)
 
 
+class RunpathDeletionCancelled(Exception):
+    pass
+
+
 def delete_runpath(runpath: str, retries: int = 5, delay: float = 1.0) -> None:
     path = Path(runpath)
     if path.is_symlink():
@@ -861,6 +865,7 @@ class RunModel(RunModelConfig, ABC):
         self,
         progress_tracker: RunpathProgressWidget | None = None,
         progress_callback: Callable[[], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         runpaths = self.paths
         if progress_tracker is not None:
@@ -868,14 +873,24 @@ class RunModel(RunModelConfig, ABC):
         if progress_callback is not None:
             progress_callback()
 
+        def delete_unless_cancelled(runpath: str) -> None:
+            if cancel_event is None or not cancel_event.is_set():
+                delete_runpath(runpath)
+
         with concurrent.futures.ThreadPoolExecutor() as executor:
-            futures = [executor.submit(delete_runpath, runpath) for runpath in runpaths]
+            futures = [
+                executor.submit(delete_unless_cancelled, runpath)
+                for runpath in runpaths
+            ]
             for future in concurrent.futures.as_completed(futures):
                 future.result()
                 if progress_tracker is not None:
                     progress_tracker.advance()
                 if progress_callback is not None:
                     progress_callback()
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise RunpathDeletionCancelled
 
     def validate_successful_realizations_count(self) -> None:
         successful_realizations_count = self.get_number_of_successful_realizations()
