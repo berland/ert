@@ -44,7 +44,7 @@ from ert.mode_definitions import (
 from ert.server.app import app
 from ert.services import ert_client
 from ert.services.ert_client import ErtClient
-from ert.storage import open_storage
+from ert.storage import RealizationStorageState, open_storage
 
 from .utils import SOURCE_DIR, local_max_running
 
@@ -470,6 +470,25 @@ def _run_snake_oil(source_root: Path, monkeypatch: pytest.MonkeyPatch):
     )
 
     run_cli(parsed)
+
+    # Since ctrl-c can interrupt the above, and that KeyboardInterrupt will
+    # be swallowed, we need to check if it really succeeded:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=ConfigWarning)
+        ens_path = ErtConfig.from_file("snake_oil.ert").ens_path
+    with open_storage(ens_path, mode="r") as storage:
+        ensembles = list(storage.ensembles)
+        incomplete = [
+            (ensemble.name, realization)
+            for ensemble in ensembles
+            for realization, states in enumerate(ensemble.get_ensemble_state())
+            if RealizationStorageState.RESPONSES_LOADED not in states
+        ]
+    if not ensembles or incomplete:
+        raise RuntimeError(
+            "snake_oil did not complete, missing responses for "
+            f"(ensemble, realization): {incomplete}"
+        )
 
 
 def _run_heat_equation(
