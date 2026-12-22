@@ -78,7 +78,8 @@ jobs:
     secrets: inherit
 
   verify-ert-shards:
-    needs: [run-pre-commit]
+    needs: [test-linux-ert-sharded]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -104,7 +105,11 @@ jobs:
         python-version: ${{ matrix.python-version }}
     - name: Install ert
       run: uv sync --group dev
-    - name: Verify that the shards cover every test exactly once
+    - name: Download shard JUnit reports
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: shard-junit-ubuntu-latest-py${{ matrix.python-version }}-*
+    - name: Verify that every shard reported exactly its tests
       env:
         UV_FROZEN: true
       run: |
@@ -112,7 +117,8 @@ jobs:
           uv pip install pytest-randomly
           export PYTEST_ADDOPTS="--randomly-seed=${{ github.run_id }}"
         fi
-        uv run just ert-verify-shards 4
+        uv run just ert-verify-shards 4 \
+          shard-junit-ubuntu-latest-py${{ matrix.python-version }}-{1,2,3,4}/junit.xml
 
   # The only ert test check that needs to be required in branch protection:
   # it does not depend on the number of shards.

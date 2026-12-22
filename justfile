@@ -67,19 +67,20 @@ ert-cli-tests workers="1":
     # In github CLI this has been replaced by ert-sharded-tests. In Komodo CI this is still in use.
     pytest {{pytest_args}} -n {{workers}} --dist loadgroup -v --session-timeout=4800 tests/ert/ui_tests/cli
 
-ert-sharded-tests group="1" splits="1" pytest-workers="auto":
+ert-sharded-tests group="1" splits="1" pytest-workers="auto" *args:
     pytest {{pytest_args}} -n {{pytest-workers}} --group {{group}} --splits {{splits}} \
     --splitting-algorithm least_duration --durations-path .test_durations \
     tests/ert/performance_tests tests/ert/ui_tests \
     -m "not (memory_test or limit_memory or mpl_image_compare or screenshot_test)" \
+    {{args}}
 
 ert-store-sharded-durations:
     pytest {{pytest_args}} -n 4 --store-durations --clean-durations --durations-path .test_durations \
     tests/ert/performance_tests tests/ert/ui_tests \
     -m "not (memory_test or limit_memory or mpl_image_compare or screenshot_test)"
 
-ert-verify-shards splits:
-    python scripts/verify_test_partition.py {{splits}}
+ert-verify-shards splits *junit_files:
+    python scripts/verify_test_partition.py {{splits}} {{junit_files}}
 
 ert-memory-tests:
     pytest {{pytest_args}} tests/ert -m "memory_test"

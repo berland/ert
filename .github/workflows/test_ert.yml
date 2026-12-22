@@ -95,6 +95,14 @@ jobs:
         chmod 700 storage
         rm storage
 
+    - name: Upload shard JUnit report
+      if: ${{ !cancelled() && inputs.test-type == 'sharded-tests' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: shard-junit-${{ inputs.os }}-py${{ inputs.python-version }}-${{ inputs.shard-index }}
+        path: junit.xml
+        if-no-files-found: error
+
     - name: Unit Test
       if: inputs.test-type == 'unit-tests'
       run: |
