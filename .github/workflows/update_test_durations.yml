@@ -16,7 +16,6 @@ env:
 
 jobs:
   durations:
-    if: github.repository == 'equinor/ert'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
